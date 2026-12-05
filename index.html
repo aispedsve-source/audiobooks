@@ -65,6 +65,8 @@
   .msg { margin: 12px 2px; color: var(--muted); font-size: .9rem; }
   .msg.err { color: var(--danger); }
   .login { text-align: center; padding: 28px 16px; }
+  .login input { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+                 border-radius: 10px; padding: 10px 12px; }
   .btn { background: var(--accent); color: var(--accent-ink); border-radius: 12px; padding: 12px 18px;
          font-weight: 600; }
   .ghost { color: var(--muted); font-size: .85rem; text-decoration: underline; }
@@ -76,8 +78,14 @@
 <body>
 <main>
   <section id="login" class="card login" hidden>
-    <p>Главы лежат на вашем Яндекс.Диске. Войдите, чтобы слушать.</p>
-    <button id="loginBtn" class="btn">Войти через Яндекс</button>
+    <p>Главы лежат на вашем Яндекс.Диске. Один раз на этом устройстве:</p>
+    <p>1. <button id="loginBtn" class="btn">Получить ключ на Яндексе</button></p>
+    <p class="sub">Разрешите доступ — Яндекс покажет ключ (длинная строка). Скопируйте его.</p>
+    <p>2. Вставьте ключ сюда:</p>
+    <p><input id="keyIn" type="password" autocomplete="off" spellcheck="false" aria-label="Ключ Яндекса"
+              placeholder="ключ с Яндекса"></p>
+    <p><button id="keyBtn" class="btn">Слушать</button></p>
+    <p id="keyErr" class="msg err" hidden></p>
     <p id="noClient" class="msg err" hidden>В странице не указан ClientID приложения Яндекса (строка CLIENT_ID в
       начале скрипта).</p>
   </section>
@@ -155,7 +163,7 @@
 
   async function api(path, opt = {}) {
     const r = await fetch(API + path, { ...opt, headers: { Authorization: `OAuth ${S.token}`, ...(opt.headers || {}) } });
-    if (r.status === 401) { logout('Вход устарел — войдите снова.'); throw new Error('нужно войти'); }
+    if (r.status === 401) { logout('Ключ не подошёл или устарел — получите новый на Яндексе.'); throw new Error('нужно войти'); }
     if (!r.ok && r.status !== 204) {
       let m = `${r.status}`;
       try { const j = await r.json(); m = j.message || j.description || m; } catch { /* */ }
@@ -165,18 +173,36 @@
   }
   const enc = (p) => encodeURIComponent(p);
   function msg(t, err = false) { const m = $('#msg'); m.textContent = t || ''; m.classList.toggle('err', !!err); }
+  function keyErr(t) { const e = $('#keyErr'); e.textContent = t || ''; e.hidden = !t; }
   function logout(why) {
     S.token = null; save(); audio.pause();
-    $('#app').hidden = true; showLogin(); if (why) msg(why, true);
+    $('#app').hidden = true; showLogin(); keyErr(why || '');
   }
   function showLogin() {
     $('#login').hidden = false;
     $('#noClient').hidden = !!CLIENT_ID;
     $('#loginBtn').disabled = !CLIENT_ID;
   }
+  // Приложение Яндекса «для доступа к API»: после разрешения Яндекс показывает ключ на своей странице
+  // (oauth.yandex.ru/verification_code) — его вставляют сюда. Ключ живёт около года.
   $('#loginBtn').onclick = () => {
-    location.href = `https://oauth.yandex.ru/authorize?response_type=token&client_id=${enc(CLIENT_ID)}` +
-      `&redirect_uri=${enc(location.origin + location.pathname)}`;
+    window.open(`https://oauth.yandex.ru/authorize?response_type=token&client_id=${enc(CLIENT_ID)}`, '_blank');
+  };
+  $('#keyBtn').onclick = async () => {
+    const k = $('#keyIn').value.trim().replace(/^.*access_token=([^&\s]+).*$/, '$1');  // вставили весь адрес — тоже
+    if (!k) return;
+    if (!/^[A-Za-z0-9_.\-]{10,}$/.test(k)) {   // ключи Яндекса — латиница, цифры, «_», «-»
+      keyErr('Это не похоже на ключ: скопируйте длинную строку со страницы Яндекса целиком.');
+      return;
+    }
+    keyErr('');
+    S.token = k;
+    save();
+    $('#keyIn').value = '';
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    $('#autoDel').checked = S.autoDel;
+    try { await loadBooks(); } catch (e) { if (S.token) msg(`Диск не ответил: ${e.message}`, true); }
   };
   $('#logout').onclick = () => logout();
   $('#pcBtn').onclick = () => { $('#pcBox').hidden = !$('#pcBox').hidden; };
