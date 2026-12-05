@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f6f1e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1a18" media="(prefers-color-scheme: dark)">
+<title>Аудиокниги</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b4532a'/%3E%3Cpath d='M12 9v14l11-7z' fill='white'/%3E%3C/svg%3E">
+<!--
+  Плеер аудиокниг для телефона. Главы — mp3 в папке приложения на Яндекс.Диске (их кладёт туда ПК:
+  tts/disk_upload.py); страница слушает их потоком, ничего не скачивая целиком. Вход — через Яндекс (OAuth,
+  токен остаётся только в этом браузере). Книги и место чтения — в localStorage этого браузера.
+  Своих данных на странице нет, книги видны только после входа в ваш Яндекс.
+-->
+<style>
+  :root { --bg: #f6f1e8; --surface: #fffdf8; --text: #23201c; --muted: #6d665c; --line: #e4dccd; --accent: #b4532a;
+          --accent-ink: #fff; --danger: #a33; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1a18; --surface: #24221f; --text: #ece6dc; --muted: #a39b8f; --line: #3a3631; --accent: #d8774a;
+            --accent-ink: #1b1a18; --danger: #e77; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+               font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px
+         max(24px, env(safe-area-inset-bottom)); }
+  h1 { font-size: 1.05rem; font-weight: 600; color: var(--muted); margin: 4px 0 14px; display: flex; gap: 8px;
+       align-items: center; }
+  h1 select { flex: 1; min-width: 0; }
+  select, button { font: inherit; color: inherit; }
+  select { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  button { cursor: pointer; border: 0; background: none; -webkit-tap-highlight-color: transparent; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 16px; }
+  .title { font-size: 1.25rem; font-weight: 650; margin: 0 0 4px; min-height: 1.45em; }
+  .sub { color: var(--muted); font-size: .9rem; min-height: 1.3em; }
+  .bar { margin: 18px 0 6px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .times { display: flex; justify-content: space-between; color: var(--muted); font-size: .85rem;
+           font-variant-numeric: tabular-nums; }
+  .controls { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 14px 0 6px; }
+  @media (min-width: 420px) { .controls { gap: 14px; } }
+  .round { width: 52px; height: 52px; flex: 0 0 auto; border-radius: 50%; display: grid; place-items: center;
+           color: var(--text); }
+  .round:active { background: var(--line); }
+  .round svg { width: 26px; height: 26px; fill: currentColor; }
+  .play { width: 76px; height: 76px; background: var(--accent); color: var(--accent-ink); }
+  .play:active { background: var(--accent); filter: brightness(.92); }
+  .play svg { width: 36px; height: 36px; }
+  .skip { position: relative; }
+  .skip span { position: absolute; font-size: .62rem; font-weight: 700; top: 19px; }
+  .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px;
+         flex-wrap: wrap; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: .9rem; }
+  .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .list { margin-top: 16px; }
+  .list button { display: flex; width: 100%; text-align: left; gap: 10px; padding: 10px 12px; border-radius: 10px;
+                 align-items: baseline; }
+  .list button:active, .list button.cur { background: var(--surface); }
+  .list button.cur { box-shadow: inset 3px 0 0 var(--accent); }
+  .list .n { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3.2em; }
+  .list .done { color: var(--muted); }
+  .msg { margin: 12px 2px; color: var(--muted); font-size: .9rem; }
+  .msg.err { color: var(--danger); }
+  .login { text-align: center; padding: 28px 16px; }
+  .btn { background: var(--accent); color: var(--accent-ink); border-radius: 12px; padding: 12px 18px;
+         font-weight: 600; }
+  .ghost { color: var(--muted); font-size: .85rem; text-decoration: underline; }
+  .foot { display: flex; justify-content: space-between; margin-top: 18px; gap: 10px; flex-wrap: wrap; }
+  label.opt { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: .88rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="login" class="card login" hidden>
+    <p>Главы лежат на вашем Яндекс.Диске. Войдите, чтобы слушать.</p>
+    <button id="loginBtn" class="btn">Войти через Яндекс</button>
+    <p id="noClient" class="msg err" hidden>В странице не указан ClientID приложения Яндекса (строка CLIENT_ID в
+      начале скрипта).</p>
+  </section>
+
+  <section id="app" hidden>
+    <h1><select id="bookSel" aria-label="Книга"></select></h1>
+    <div class="card">
+      <div class="title" id="chTitle">…</div>
+      <div class="sub" id="chSub"></div>
+      <div class="bar"><input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Перемотка"></div>
+      <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+      <div class="controls">
+        <button id="prevBtn" class="round" aria-label="Предыдущая глава">
+          <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+        <button id="backBtn" class="round skip" aria-label="Назад на 15 секунд">
+          <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><span>15</span></button>
+        <button id="playBtn" class="round play" aria-label="Играть">
+          <svg id="iPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="iPause" viewBox="0 0 24 24" hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
+        <button id="fwdBtn" class="round skip" aria-label="Вперёд на 30 секунд">
+          <svg viewBox="0 0 24 24"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg><span>30</span></button>
+        <button id="nextBtn" class="round" aria-label="Следующая глава">
+          <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+      </div>
+      <div class="row" id="rates" role="group" aria-label="Скорость"></div>
+      <div class="row">
+        <span class="sub">Таймер сна</span>
+        <span id="sleeps" role="group" aria-label="Таймер сна"></span>
+      </div>
+    </div>
+    <div id="msg" class="msg" aria-live="polite"></div>
+    <div id="list" class="list" aria-label="Главы на Диске"></div>
+    <div class="foot">
+      <label class="opt"><input type="checkbox" id="autoDel"> удалять прослушанные с Диска (на ПК остаются)</label>
+      <span class="sub" id="space"></span>
+      <button id="pcBtn" class="ghost">Подключить ПК</button>
+      <button id="logout" class="ghost">Выйти</button>
+    </div>
+    <div id="pcBox" class="card msg" hidden>
+      Чтобы ПК сам отправлял сюда озвученные главы: скопируйте ключ и вставьте его одной строкой в файл
+      <b>tts\disk\token.txt</b> в папке чтеца на ПК. Ключ даёт доступ только к папке этого плеера на Диске;
+      никому его не пересылайте.
+      <div class="row"><button id="copyTok" class="btn">Скопировать ключ</button></div>
+    </div>
+  </section>
+</main>
+<audio id="audio" preload="metadata"></audio>
+<script>
+(() => {
+  'use strict';
+  // ClientID приложения на oauth.yandex.ru (права: «Доступ к папке приложения на Диске»). Не секрет: он и так виден в
+  // адресе входа. Секрета у приложения в этом способе входа нет вовсе.
+  const CLIENT_ID = '';
+  const host = location.hostname;
+  const local = host === 'localhost' || host === '127.0.0.1';
+  // адрес API подменяется только на своём компьютере (проверки на подделке Диска) — иначе ссылка с ?api= увела бы токен
+  const API = (local && new URLSearchParams(location.search).get('api')) || 'https://cloud-api.yandex.net';
+  const ROOT = 'app:/';
+  const $ = (s) => document.querySelector(s);
+  const audio = $('#audio');
+  const RATES = [1, 1.15, 1.25, 1.5];
+  const SLEEPS = [0, 15, 30, 60];
+  const LS = 'yd-player-v1';
+  let S = { token: null, book: null, pos: {}, rate: 1, autoDel: true };
+  try { S = { ...S, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { /* приватный режим */ }
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch { /* */ } };
+
+  // ---- вход: токен приходит в #access_token=… после входа на oauth.yandex.ru
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('access_token')) {
+    S.token = h.get('access_token');
+    save();
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  async function api(path, opt = {}) {
+    const r = await fetch(API + path, { ...opt, headers: { Authorization: `OAuth ${S.token}`, ...(opt.headers || {}) } });
+    if (r.status === 401) { logout('Вход устарел — войдите снова.'); throw new Error('нужно войти'); }
+    if (!r.ok && r.status !== 204) {
+      let m = `${r.status}`;
+      try { const j = await r.json(); m = j.message || j.description || m; } catch { /* */ }
+      throw new Error(m);
+    }
+    return r.status === 204 ? null : r.json().catch(() => null);
+  }
+  const enc = (p) => encodeURIComponent(p);
+  function msg(t, err = false) { const m = $('#msg'); m.textContent = t || ''; m.classList.toggle('err', !!err); }
+  function logout(why) {
+    S.token = null; save(); audio.pause();
+    $('#app').hidden = true; showLogin(); if (why) msg(why, true);
+  }
+  function showLogin() {
+    $('#login').hidden = false;
+    $('#noClient').hidden = !!CLIENT_ID;
+    $('#loginBtn').disabled = !CLIENT_ID;
+  }
+  $('#loginBtn').onclick = () => {
+    location.href = `https://oauth.yandex.ru/authorize?response_type=token&client_id=${enc(CLIENT_ID)}` +
+      `&redirect_uri=${enc(location.origin + location.pathname)}`;
+  };
+  $('#logout').onclick = () => logout();
+  $('#pcBtn').onclick = () => { $('#pcBox').hidden = !$('#pcBox').hidden; };
+  $('#copyTok').onclick = async () => {
+    try { await navigator.clipboard.writeText(S.token); $('#copyTok').textContent = 'Скопировано'; }
+    catch { $('#copyTok').textContent = 'Не скопировалось — откройте страницу на ПК'; }
+  };
+
+  // ---- книги и главы: папки в папке приложения, в них «NNNN Название главы.mp3»
+  let books = [], chapters = [], cur = -1;
+  async function list(path) {
+    const out = [];
+    for (let off = 0; ; off += 1000) {
+      const d = await api(`/v1/disk/resources?path=${enc(path)}&limit=1000&offset=${off}&sort=name` +
+        '&fields=_embedded.items.name,_embedded.items.type,_embedded.items.path,_embedded.items.size,_embedded.total');
+      const items = (d._embedded && d._embedded.items) || [];
+      out.push(...items);
+      if (items.length < 1000) return out;
+    }
+  }
+  async function loadBooks() {
+    books = (await list(ROOT)).filter((x) => x.type === 'dir').map((x) => x.name);
+    const sel = $('#bookSel');
+    sel.textContent = '';
+    for (const b of books) { const o = document.createElement('option'); o.value = o.textContent = b; sel.appendChild(o); }
+    if (!books.length) { msg('На Диске пока нет книг: их кладёт туда ПК после «Озвучить вперёд».'); return; }
+    if (!books.includes(S.book)) S.book = books[0];
+    sel.value = S.book;
+    await loadChapters();
+  }
+  async function loadChapters() {
+    const items = await list(ROOT + S.book);
+    chapters = items.filter((x) => x.type === 'file' && /^\d{4}.*\.mp3$/i.test(x.name)).map((x) => ({
+      n: +x.name.slice(0, 4), title: x.name.slice(5, -4).trim() || `Глава ${+x.name.slice(0, 4)}`,
+      path: x.path, size: x.size,
+    })).sort((a, b) => a.n - b.n);
+    const p = S.pos[S.book];
+    cur = p ? chapters.findIndex((c) => c.n >= p.n) : 0;
+    if (cur < 0) cur = Math.max(0, chapters.length - 1);   // всё, что на Диске, — до места чтения: последняя
+    renderList();
+    if (!chapters.length) { msg('В этой книге на Диске пока нет глав.'); showChapter(); return; }
+    msg('');
+    showChapter();
+    space();
+  }
+  function renderList() {
+    const box = $('#list');
+    box.textContent = '';
+    chapters.forEach((c, k) => {
+      const b = document.createElement('button');
+      b.className = k === cur ? 'cur' : '';
+      b.innerHTML = '<span class="n"></span><span class="t"></span>';
+      b.querySelector('.n').textContent = c.n;
+      b.querySelector('.t').textContent = c.title;
+      b.onclick = () => { go(k, 0, true); };
+      box.appendChild(b);
+    });
+    const el = box.children[cur];
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+  function showChapter() {
+    const c = chapters[cur];
+    $('#chTitle').textContent = c ? c.title : '—';
+    $('#chSub').textContent = c ? `${S.book} · глава ${c.n} · на Диске ${chapters.length} гл. вперёд` : '';
+    [...$('#list').children].forEach((b, k) => b.classList.toggle('cur', k === cur));
+    media();
+  }
+  async function space() {
+    try {
+      const d = await api('/v1/disk/?fields=total_space,used_space');
+      $('#space').textContent = `Диск: ${(d.used_space / 1e9).toFixed(1)} из ${(d.total_space / 1e9).toFixed(0)} ГБ`;
+    } catch { /* */ }
+  }
+
+  // ---- воспроизведение: ссылка на файл живёт ограниченное время — при ошибке берём новую и продолжаем с того же места
+  let loadedPath = null, wantPlay = false, resumeAt = 0;
+  async function source(c, at) {
+    const d = await api(`/v1/disk/resources/download?path=${enc(c.path)}`);
+    loadedPath = c.path; resumeAt = at || 0;
+    audio.src = d.href;
+    audio.playbackRate = S.rate;
+  }
+  async function go(k, at, play) {
+    if (k < 0 || k >= chapters.length) return;
+    const prev = cur;
+    cur = k; showChapter();
+    S.pos[S.book] = { n: chapters[k].n, t: at || 0 }; save();
+    wantPlay = !!play;
+    try { await source(chapters[k], at); if (play) await audio.play(); } catch (e) { msg(`Не играет: ${e.message}`, true); }
+    if (k === prev + 1) cleanup();
+  }
+  async function toggle() {
+    const c = chapters[cur];
+    if (!c) return;
+    if (!audio.paused) { audio.pause(); return; }
+    wantPlay = true;
+    try {
+      if (loadedPath !== c.path) await source(c, (S.pos[S.book] && S.pos[S.book].n === c.n) ? S.pos[S.book].t : 0);
+      await audio.play();
+    } catch (e) { msg(`Не играет: ${e.message}`, true); }
+  }
+  audio.addEventListener('loadedmetadata', () => {
+    if (resumeAt > 1 && resumeAt < audio.duration - 2) audio.currentTime = resumeAt;
+    resumeAt = 0; audio.playbackRate = S.rate; tick();
+  });
+  audio.addEventListener('play', () => { $('#iPlay').hidden = true; $('#iPause').hidden = false; msg(''); });
+  audio.addEventListener('pause', () => { $('#iPlay').hidden = false; $('#iPause').hidden = true; keep(); });
+  audio.addEventListener('ended', () => { keep(true); if (cur + 1 < chapters.length) go(cur + 1, 0, true); else msg('Глав на Диске больше нет — ПК озвучит и пришлёт следующие.'); });
+  let errors = 0;
+  audio.addEventListener('playing', () => { errors = 0; });
+  audio.addEventListener('error', async () => {   // ссылка устарела / сеть оборвалась — новая ссылка, то же место
+    const c = chapters[cur];
+    if (!c || !audio.src) return;
+    if (++errors > 3) { msg('Файл главы не играет — попробуйте позже или другую главу.', true); return; }
+    const at = audio.currentTime || (S.pos[S.book] && S.pos[S.book].t) || 0;
+    msg('Связь прервалась — продолжаю…');
+    await new Promise((r) => setTimeout(r, 2000));
+    try { await source(c, at); if (wantPlay) await audio.play(); } catch (e) { msg(`Не играет: ${e.message}`, true); }
+  });
+  let lastKeep = 0;
+  function keep(ended = false) {
+    const c = chapters[cur];
+    if (!c) return;
+    S.pos[S.book] = { n: ended && chapters[cur + 1] ? chapters[cur + 1].n : c.n, t: ended ? 0 : audio.currentTime };
+    save(); lastKeep = Date.now();
+  }
+  const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60);
+    return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+  let dragging = false;
+  function tick() {
+    $('#tCur').textContent = fmt(audio.currentTime);
+    $('#tDur').textContent = fmt(audio.duration);
+    if (!dragging && audio.duration) $('#seek').value = Math.round(audio.currentTime / audio.duration * 1000);
+    if (!audio.paused && Date.now() - lastKeep > 5000) keep();
+    if ('mediaSession' in navigator && audio.duration && navigator.mediaSession.setPositionState) {
+      try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: audio.playbackRate }); } catch { /* */ }
+    }
+  }
+  audio.addEventListener('timeupdate', tick);
+  $('#seek').addEventListener('input', () => { dragging = true; if (audio.duration) $('#tCur').textContent = fmt($('#seek').value / 1000 * audio.duration); });
+  $('#seek').addEventListener('change', () => { dragging = false; if (audio.duration) audio.currentTime = $('#seek').value / 1000 * audio.duration; });
+  const jump = (d) => { if (audio.duration) audio.currentTime = Math.min(audio.duration - 0.5, Math.max(0, audio.currentTime + d)); };
+  $('#playBtn').onclick = toggle;
+  $('#backBtn').onclick = () => jump(-15);
+  $('#fwdBtn').onclick = () => jump(30);
+  $('#prevBtn').onclick = () => go(cur - 1, 0, !audio.paused);
+  $('#nextBtn').onclick = () => go(cur + 1, 0, !audio.paused);
+  $('#bookSel').onchange = async (e) => { keep(); audio.pause(); audio.removeAttribute('src'); loadedPath = null; S.book = e.target.value; save(); await loadChapters(); };
+
+  // ---- прослушанные главы — с Диска (насовсем, без корзины: корзина тоже занимает место); на ПК mp3 остаются
+  async function cleanup() {
+    $('#autoDel').checked = S.autoDel;
+    if (!S.autoDel) return;
+    const old = chapters.slice(0, Math.max(0, cur - 1));   // предыдущая остаётся — вдруг захочется переслушать
+    for (const c of old) {
+      try { await api(`/v1/disk/resources?path=${enc(c.path)}&permanently=true`, { method: 'DELETE' }); }
+      catch (e) { msg(`Не удалил ${c.n} с Диска: ${e.message}`, true); return; }
+    }
+    if (old.length) { chapters = chapters.slice(old.length); cur -= old.length; renderList(); showChapter(); space(); }
+  }
+  $('#autoDel').onchange = (e) => { S.autoDel = e.target.checked; save(); if (S.autoDel) cleanup(); };
+
+  // ---- скорость и таймер сна
+  function chips(box, values, label, isOn, onPick) {
+    const el = $(box);
+    el.textContent = '';
+    for (const v of values) {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.textContent = label(v);
+      b.setAttribute('aria-pressed', String(isOn(v)));
+      b.onclick = () => { onPick(v); [...el.children].forEach((x, k) => x.setAttribute('aria-pressed', String(isOn(values[k])))); };
+      el.appendChild(b);
+    }
+  }
+  chips('#rates', RATES, (v) => `${String(v).replace('.', ',')}×`, (v) => v === S.rate,
+    (v) => { S.rate = v; audio.playbackRate = v; save(); });
+  let sleepAt = 0, sleepMin = 0, sleepTimer = null;
+  chips('#sleeps', SLEEPS, (v) => (v ? `${v} мин` : 'нет'), (v) => v === sleepMin, (v) => {
+    sleepMin = v; clearInterval(sleepTimer); sleepAt = v ? Date.now() + v * 60000 : 0;
+    if (v) sleepTimer = setInterval(() => {
+      if (audio.paused) { sleepAt += 1000; return; }        // считаем только время звука
+      const left = sleepAt - Date.now();
+      audio.volume = Math.max(0, Math.min(1, left / 30000));  // последние 30 с — тише
+      if (left <= 0) { audio.pause(); audio.volume = 1; clearInterval(sleepTimer); sleepMin = 0;
+        [...$('#sleeps').children].forEach((x, k) => x.setAttribute('aria-pressed', String(SLEEPS[k] === 0))); }
+    }, 1000);
+    else audio.volume = 1;
+  });
+
+  // ---- экран блокировки / наушники
+  function media() {
+    if (!('mediaSession' in navigator)) return;
+    const c = chapters[cur];
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: c ? c.title : '', album: S.book || '', artist: '' });
+      const ms = navigator.mediaSession;
+      ms.setActionHandler('play', toggle);
+      ms.setActionHandler('pause', () => audio.pause());
+      ms.setActionHandler('seekbackward', () => jump(-15));
+      ms.setActionHandler('seekforward', () => jump(30));
+      ms.setActionHandler('previoustrack', () => go(cur - 1, 0, true));
+      ms.setActionHandler('nexttrack', () => go(cur + 1, 0, true));
+      ms.setActionHandler('seekto', (e) => { if (e.seekTime != null) audio.currentTime = e.seekTime; });
+    } catch { /* старый браузер */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+
+  // ---- старт
+  window.player = { get state() { return { book: S.book, cur, n: chapters[cur] && chapters[cur].n, chapters: chapters.map((c) => c.n), t: audio.currentTime, paused: audio.paused, pos: S.pos }; }, go, toggle, audio };
+  if (!S.token) { showLogin(); return; }
+  $('#app').hidden = false;
+  $('#autoDel').checked = S.autoDel;
+  loadBooks().catch((e) => msg(`Диск не ответил: ${e.message}`, true));
+})();
+</script>
+</body>
+</html>
